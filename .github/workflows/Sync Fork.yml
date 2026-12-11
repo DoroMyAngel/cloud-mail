@@ -193,6 +193,20 @@ jobs:
           echo "::error::Review upstream changes before syncing dev."
           exit 1
 
+      # Keep the fork's deployment workflow if upstream removes it.
+      - name: Backup fork deployment workflow
+        run: |
+          set -e
+          WORKFLOW_FILE=".github/workflows/deploy-cloudflare.yml"
+
+          if [ -f "$WORKFLOW_FILE" ]; then
+            cp "$WORKFLOW_FILE" /tmp/fork-deploy-cloudflare.yml
+            echo "Fork deployment workflow backed up"
+          else
+            echo "::error::Fork deployment workflow is missing before sync"
+            exit 1
+          fi
+
       - name: Merge upstream
         env:
           BRANCH: ${{ matrix.branch }}
@@ -200,8 +214,11 @@ jobs:
         run: |
           set -e
 
-          if git merge --no-edit "upstream/$BRANCH"; then
-            echo "Upstream merge successful"
+          # Do not create the merge commit yet. Restore the fork's
+          # deployment workflow first so the merge commit never
+          # records its deletion or modification.
+          if git merge --no-commit --no-ff "upstream/$BRANCH"; then
+            echo "Upstream merge prepared"
           else
             mapfile -t CONFLICTS < <(
               git diff --name-only --diff-filter=U
@@ -215,13 +232,19 @@ jobs:
               # with upstream's latest version below.
               git checkout --theirs -- "$FILE"
               git add "$FILE"
-              git commit --no-edit
             else
               git merge --abort || true
               echo "::error::Unexpected merge conflict"
               exit 1
             fi
           fi
+
+          WORKFLOW_FILE=".github/workflows/deploy-cloudflare.yml"
+          cp /tmp/fork-deploy-cloudflare.yml "$WORKFLOW_FILE"
+          git add "$WORKFLOW_FILE"
+
+          # Create one merge commit with the deployment workflow intact.
+          git commit --no-edit
 
       # Rebuild wrangler.toml from upstream's latest file,
       # restoring only the fork's active D1/KV/R2 blocks.
