@@ -243,8 +243,13 @@ jobs:
           cp /tmp/fork-deploy-cloudflare.yml "$WORKFLOW_FILE"
           git add "$WORKFLOW_FILE"
 
-          # Create one merge commit with the deployment workflow intact.
-          git commit --no-edit
+          # Commit only when the merge or workflow restoration changed files.
+          # An already-up-to-date branch has nothing to commit and is not an error.
+          if ! git diff --cached --quiet; then
+            git commit --no-edit
+          else
+            echo "No upstream changes to commit"
+          fi
 
       # Rebuild wrangler.toml from upstream's latest file,
       # restoring only the fork's active D1/KV/R2 blocks.
