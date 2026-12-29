@@ -14,21 +14,14 @@ concurrency:
 
 jobs:
   sync:
-    name: Sync ${{ matrix.branch }}
+    name: Sync upstream main
     runs-on: ubuntu-latest
-
-    strategy:
-      fail-fast: false
-      matrix:
-        branch:
-          - main
-          - dev
 
     steps:
       - name: Checkout fork
         uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.branch }}
+          ref: main
           fetch-depth: 0
 
       - name: Configure Git
@@ -39,7 +32,7 @@ jobs:
 
       - name: Fetch upstream
         env:
-          BRANCH: ${{ matrix.branch }}
+          BRANCH: main
         run: |
           set -e
 
@@ -49,16 +42,15 @@ jobs:
           git fetch upstream \
             "refs/heads/$BRANCH:refs/remotes/upstream/$BRANCH"
 
-      # Only run the special checks on dev.
+      # Run the binding safety checks before syncing main.
       - name: Check upstream D1 KV R2 changes
         id: bindings
-        if: matrix.branch == 'dev'
-        env:
+                env:
           FILE: mail-worker/wrangler.toml
         run: |
           set -e
 
-          BASE=$(git merge-base HEAD upstream/dev)
+          BASE=$(git merge-base HEAD upstream/main)
 
           if [ -z "$BASE" ]; then
             echo "::error::Cannot find upstream merge base"
@@ -66,7 +58,7 @@ jobs:
           fi
 
           git show "$BASE:$FILE" > /tmp/upstream-old.toml
-          git show "upstream/dev:$FILE" > /tmp/upstream-new.toml
+          git show "upstream/main:$FILE" > /tmp/upstream-new.toml
 
           cp "$FILE" /tmp/fork-wrangler.toml
 
@@ -183,14 +175,13 @@ jobs:
               print(new_text)
           PY
 
-      # Fail before merging or pushing dev if bindings changed.
+      # Fail before merging or pushing main if bindings changed.
       - name: Stop sync if upstream bindings changed
         if: >-
-          matrix.branch == 'dev' &&
           steps.bindings.outputs.changed == 'true'
         run: |
           echo "::error::Upstream D1/KV/R2 configuration changed."
-          echo "::error::Review upstream changes before syncing dev."
+          echo "::error::Review upstream changes before syncing main."
           exit 1
 
       # Keep the fork's deployment workflow if upstream removes it.
@@ -209,7 +200,7 @@ jobs:
 
       - name: Merge upstream
         env:
-          BRANCH: ${{ matrix.branch }}
+          BRANCH: main
           FILE: mail-worker/wrangler.toml
         run: |
           set -e
@@ -224,7 +215,7 @@ jobs:
               git diff --name-only --diff-filter=U
             )
 
-            if [ "$BRANCH" = "dev" ] &&
+            if [ "$BRANCH" = "main" ] &&
                [ "${#CONFLICTS[@]}" -eq 1 ] &&
                [ "${CONFLICTS[0]}" = "$FILE" ]; then
 
@@ -253,9 +244,8 @@ jobs:
 
       # Rebuild wrangler.toml from upstream's latest file,
       # restoring only the fork's active D1/KV/R2 blocks.
-      - name: Restore custom bindings on dev
-        if: matrix.branch == 'dev'
-        run: |
+      - name: Restore custom bindings on main
+                run: |
           set -e
 
           cp /tmp/upstream-new.toml \
@@ -352,6 +342,6 @@ jobs:
 
       - name: Push synchronized branch
         env:
-          BRANCH: ${{ matrix.branch }}
+          BRANCH: main
         run: |
           git push origin "HEAD:refs/heads/$BRANCH"
